@@ -108,7 +108,24 @@ const REFRESH_INTERVAL = 15000;
 const $ = id => document.getElementById(id);
 
 const params = new URLSearchParams(location.search);
-const expectedAddress = params.get("expected") || "";
+
+let expectedAddress =
+  params.get("expected") || "";
+
+// 同时兼容网址片段参数
+if (!expectedAddress && location.hash) {
+  const hashText = location.hash.substring(1);
+  const hashParams = new URLSearchParams(hashText);
+
+  expectedAddress = hashParams.get("expected") || "";
+}
+
+// 显示实际网址，方便排查
+$("expectedAddress").textContent =
+  expectedAddress || "没有收到 Scriptable 地址";
+
+console.log("当前完整网址：", location.href);
+console.log("接收的地址：", expectedAddress);
 
 $("expectedAddress").textContent =
   expectedAddress || "没有收到 Scriptable 地址";
