@@ -58,7 +58,11 @@ button {
   <div>Scriptable 传入的公开地址</div>
   <div id="expectedAddress" class="value">读取中...</div>
 </div>
-
+<div class="panel">
+  <div>当前网页实际接收的网址</div>
+  <div id="debugUrl" class="value"></div>
+</div>
+  
 <div class="panel">
   <div>TronLink 钱包连接</div>
   <div id="connectionStatus" class="value warn">等待连接</div>
@@ -107,11 +111,28 @@ const REFRESH_INTERVAL = 15000;
 
 const $ = id => document.getElementById(id);
 
-const params = new URLSearchParams(location.search);
+const pageURL = new URL(window.location.href);
 
 let expectedAddress =
-  params.get("expected") || "";
+  pageURL.searchParams.get("expected") || "";
 
+if (!expectedAddress && pageURL.hash) {
+  const hash = pageURL.hash.substring(1);
+  const hashParams = new URLSearchParams(
+    hash.startsWith("?") ? hash.substring(1) : hash
+  );
+
+  expectedAddress =
+    hashParams.get("expected") || "";
+}
+
+$("debugUrl").textContent = pageURL.href;
+
+$("expectedAddress").textContent =
+  expectedAddress || "没有收到 Scriptable 地址";
+
+console.log("网页实际网址：", pageURL.href);
+console.log("收到的 Scriptable 地址：", expectedAddress);
 // 同时兼容网址片段参数
 if (!expectedAddress && location.hash) {
   const hashText = location.hash.substring(1);
