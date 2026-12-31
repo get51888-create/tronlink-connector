@@ -1,0 +1,204 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TRON 主网钱包连接器</title>
+<style>
+body{font-family:-apple-system,sans-serif;background:#10151f;color:white;padding:20px}
+.card{max-width:480px;margin:20px auto;background:#1d2635;padding:22px;border-radius:16px}
+h2{color:#ff6268}
+button{width:100%;padding:14px;margin-top:12px;border:0;border-radius:9px;background:#ff6268;color:white;font-size:16px}
+input{width:100%;box-sizing:border-box;padding:13px;margin-top:10px;background:#10151f;color:white;border:1px solid #526078;border-radius:8px}
+.info{background:#10151f;padding:13px;border-radius:9px;margin-top:15px;overflow-wrap:anywhere}
+.small{color:#aab5c5;font-size:13px}
+</style>
+</head>
+<body>
+<div class="card">
+<h2>TRON 主网连接器</h2>
+<p class="small">只读钱包地址和主网余额，不执行交易。</p>
+
+<button id="connect">连接 TronLink</button>
+
+<div class="info">连接状态<p id="status">等待连接</p></div>
+<div class="info">钱包地址<p id="wallet">未连接</p></div>
+<div class="info">TRON 主网余额<p id="balance">--</p></div>
+<div class="info">钱包节点<p id="network">尚未检测</p></div>
+
+<div class="info">
+输入 Scriptable 计算的公开地址
+<input id="local" placeholder="T开头的公开地址">
+<button id="compare">比对地址</button>
+<p id="result">等待比对</p>
+</div>
+</div>
+
+<script>
+let provider=null;
+let address="";
+
+const el=id=>document.getElementById(id);
+const setStatus=s=>el("status").textContent=s;
+
+async function findTronLink(){
+  if(window.tron && window.tron.isTronLink){
+    return window.tron;
+  }
+
+  return new Promise(resolve=>{
+    let found=null;
+
+    function handler(e){
+      if(e.detail?.info?.name==="TronLink"){
+        found=e.detail.provider;
+      }
+    }
+
+    window.addEventListener("TIP6963:announceProvider",handler);
+    window.dispatchEvent(new Event("TIP6963:requestProvider"));
+
+    setTimeout(()=>{
+      window.removeEventListener("TIP6963:announceProvider",handler);
+      resolve(found);
+    },1200);
+  });
+}
+
+async function connect(){
+  try{
+    el("wallet").textContent="连接中";
+    el("balance").textContent="--";
+    el("network").textContent="检测中";
+    setStatus("正在检测钱包");
+
+    provider=await findTronLink();
+
+    if(!provider){
+      throw new Error("没有检测到 TronLink，请确认使用 TronLink 内置浏览器");
+    }
+
+    if(typeof provider.request!=="function"){
+      throw new Error("当前钱包没有提供 request 接口");
+    }
+
+    setStatus("正在请求钱包授权");
+
+    const accounts=await provider.request({
+      method:"eth_requestAccounts"
+    });
+
+    if(!Array.isArray(accounts)||!accounts.length){
+      throw new Error("钱包没有返回授权地址");
+    }
+
+    const tronWeb=provider.tronWeb;
+
+    if(!tronWeb || !tronWeb.ready){
+      throw new Error("钱包已响应，但 TronWeb 尚未就绪，请重新打开网页");
+    }
+
+    address=tronWeb.defaultAddress.base58 || accounts[0];
+
+    if(!address || !tronWeb.isAddress(address)){
+      throw new Error("钱包返回的地址无效");
+    }
+
+    el("wallet").textContent=address;
+
+    const nodeHost=tronWeb.fullNode?.host || "";
+    el("network").textContent=
+      nodeHost || "已连接，钱包未公开节点地址";
+
+    setStatus("钱包连接成功");
+
+    await getMainnetBalance(address);
+
+    provider.on?.("accountsChanged",()=>{
+      address="";
+      el("wallet").textContent="账户已变化，请重新连接";
+      el("balance").textContent="--";
+      setStatus("账户发生变化");
+    });
+
+    provider.on?.("chainChanged",()=>{
+      el("network").textContent="钱包网络发生变化，请重新连接";
+      el("balance").textContent="请重新连接后查询";
+      address="";
+      setStatus("网络发生变化");
+    });
+
+  }catch(e){
+    setStatus("连接失败："+(e.message||String(e)));
+    console.error(e);
+  }
+}
+
+async function getMainnetBalance(addr){
+  try{
+    el("balance").textContent="正在查询主网";
+
+    const response=await fetch(
+      "https://api.trongrid.io/wallet/getaccount",
+      {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          address:addr,
+          visible:true
+        })
+      }
+    );
+
+    if(!response.ok){
+      throw new Error("主网节点 HTTP "+response.status);
+    }
+
+    const data=await response.json();
+
+    if(data.Error){
+      throw new Error(data.Error);
+    }
+
+    const sun=Number(data.balance||0);
+
+    if(!Number.isFinite(sun)){
+      throw new Error("余额数据格式异常");
+    }
+
+    el("balance").textContent=
+      (sun/1000000).toLocaleString("en-US",{
+        maximumFractionDigits:6
+      })+" TRX";
+
+  }catch(e){
+    el("balance").textContent=
+      "查询失败："+(e.message||String(e));
+  }
+}
+
+function compare(){
+  const local=el("local").value.trim();
+
+  if(!address){
+    el("result").textContent="请先连接钱包";
+    return;
+  }
+
+  if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(local)){
+    el("result").textContent="公开地址格式不正确";
+    return;
+  }
+
+  el("result").textContent=
+    local===address
+    ?"比对成功：两个地址完全一致"
+    :"比对不一致：两个地址不同";
+}
+
+el("connect").addEventListener("click",connect);
+el("compare").addEventListener("click",compare);
+</script>
+</body>
+</html>
