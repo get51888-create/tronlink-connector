@@ -244,16 +244,29 @@ async function refreshBalance() {
 
     const data = await response.json();
 
-    if (typeof data.balance === "number") {
-      const trx = data.balance / 1000000;
-      show("balance", trx.toFixed(6) + " TRX", "good");
-    } else {
-      show(
-        "balance",
-        "接口未返回余额字段（账户可能尚未激活）",
-        "warn"
-      );
-    }
+    if (data && data.address) {
+  const sun = Number(data.balance || 0);
+  const trx = sun / 1000000;
+
+  show("balance", trx.toFixed(6) + " TRX", "good");
+
+} else if (
+  data &&
+  Object.keys(data).length === 0
+) {
+  show(
+    "balance",
+    "节点当前未找到该账户记录",
+    "warn"
+  );
+
+} else {
+  show(
+    "balance",
+    "接口返回异常：" + JSON.stringify(data),
+    "bad"
+  );
+}
 
     $("balanceTime").textContent =
       "最近查询：" + new Date().toLocaleString();
