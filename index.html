@@ -4,57 +4,25 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TRON 主网自动地址比对 V2.2</title>
-
+<title>TRON 主网自动地址比对 V2.3</title>
 <style>
-body {
-  margin:0;
-  padding:20px;
-  background:#101820;
-  color:#f1f5f9;
-  font-family:-apple-system,sans-serif;
-}
-.container {
-  max-width:560px;
-  margin:auto;
-}
-h2 {color:#ff6969}
-.panel {
-  background:#1c2935;
-  padding:15px;
-  margin:13px 0;
-  border-radius:12px;
-  overflow-wrap:anywhere;
-}
-button {
-  width:100%;
-  padding:14px;
-  margin:7px 0;
-  border:0;
-  border-radius:9px;
-  background:#e84142;
-  color:white;
-  font-size:16px;
-}
-.small {
-  color:#aab8c5;
-  font-size:13px;
-}
-.value {
-  margin-top:8px;
-  font-weight:600;
-  overflow-wrap:anywhere;
-}
-.good {color:#4ade80}
-.warn {color:#fbbf24}
-.bad {color:#fb7185}
+body{margin:0;padding:20px;background:#101820;color:#f1f5f9;font-family:-apple-system,sans-serif}
+.container{max-width:560px;margin:auto}
+h2{color:#ff6969}
+h3{margin-top:0}
+.panel{background:#1c2935;padding:15px;margin:13px 0;border-radius:12px;overflow-wrap:anywhere}
+button{width:100%;padding:14px;margin:7px 0;border:0;border-radius:9px;background:#e84142;color:white;font-size:16px}
+.small{color:#aab8c5;font-size:13px}
+.value{margin-top:8px;font-weight:600;overflow-wrap:anywhere}
+.good{color:#4ade80}
+.warn{color:#fbbf24}
+.bad{color:#fb7185}
 </style>
 </head>
-
 <body>
 <div class="container">
 
-<h2>TRON 主网自动地址比对 V2.2</h2>
+<h2>TRON 主网自动地址比对 V2.3</h2>
 
 <div class="panel">
   <div>Scriptable 传入的公开地址</div>
@@ -74,14 +42,16 @@ button {
 </div>
 
 <div class="panel">
+  <h3>钱包信息</h3>
   <div>钱包公开地址</div>
   <div id="walletAddress" class="value">尚未读取</div>
   <br>
   <div>钱包节点</div>
   <div id="walletNode" class="value">尚未读取</div>
   <br>
-  <div>网络识别</div>
-  <div id="networkStatus" class="value warn">尚未检查</div>
+  <div>网络验证</div>
+  <div id="networkStatus" class="value warn">等待验证</div>
+  <div id="networkDetail" class="small"></div>
 </div>
 
 <div class="panel">
@@ -100,6 +70,9 @@ button {
   <div>TRX 余额</div>
   <div id="expectedBalance" class="value">等待查询</div>
   <div id="expectedBalanceTime" class="small"></div>
+  <br>
+  <div>账户资源状态</div>
+  <div id="expectedResource" class="value warn">等待查询</div>
 </div>
 
 <div class="panel">
@@ -113,11 +86,28 @@ button {
   <div>TRX 余额</div>
   <div id="walletBalance" class="value">等待查询</div>
   <div id="walletBalanceTime" class="small"></div>
+  <br>
+  <div>账户资源状态</div>
+  <div id="walletResource" class="value warn">等待查询</div>
 </div>
 
 <div class="panel">
-  <div>手动刷新</div>
-  <button id="refreshButton">立即刷新两个地址</button>
+  <h3>节点检查</h3>
+  <div>指定 TRON 主网节点</div>
+  <div class="value">https://api.trongrid.io</div>
+  <br>
+  <div>主网节点检查</div>
+  <div id="mainnetNodeStatus" class="value warn">等待检查</div>
+  <br>
+  <div>钱包节点检查</div>
+  <div id="walletNodeStatus" class="value warn">等待检查</div>
+  <br>
+  <div>创世区块比对</div>
+  <div id="genesisStatus" class="value warn">等待检查</div>
+</div>
+
+<div class="panel">
+  <button id="refreshButton">立即刷新所有数据</button>
 </div>
 
 <div class="panel">
@@ -126,7 +116,7 @@ button {
 </div>
 
 <div class="panel small">
-  安全说明：本网页只接收公开 TRON 地址，只读取钱包公开地址和账户余额。
+  安全说明：本网页只接收公开 TRON 地址，只读取公开账户、余额、资源和节点信息。
   不接收助记词、Seed 或私钥，不执行签名、转账或合约授权。
 </div>
 
@@ -136,11 +126,12 @@ button {
 "use strict";
 
 // ======================================
-// TRON V2.2 双地址独立查询
+// V2.3 配置
 // ======================================
 
 const MAINNET_API = "https://api.trongrid.io";
 const REFRESH_INTERVAL = 15000;
+const REQUEST_TIMEOUT = 12000;
 
 const $ = id => document.getElementById(id);
 
@@ -152,6 +143,7 @@ let currentAddress = "";
 let refreshTimer = null;
 let refreshBusy = false;
 let accountEventBound = false;
+let networkCheckBusy = false;
 
 // ======================================
 // 页面显示
@@ -159,10 +151,7 @@ let accountEventBound = false;
 
 function show(id, text, color) {
   $(id).textContent = text;
-
-  if (color) {
-    $(id).className = "value " + color;
-  }
+  if (color) $(id).className = "value " + color;
 }
 
 function updateDebugURL() {
@@ -170,8 +159,45 @@ function updateDebugURL() {
 }
 
 // ======================================
-// 接收 Scriptable 地址
-// 支持 Query 和 URL Hash
+// 安全请求
+// ======================================
+
+async function postNode(base, method, body = {}) {
+
+  const controller = new AbortController();
+
+  const timer = setTimeout(
+    () => controller.abort(),
+    REQUEST_TIMEOUT
+  );
+
+  try {
+
+    const response = await fetch(
+      base.replace(/\/+$/, "") + "/wallet/" + method,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("HTTP " + response.status);
+    }
+
+    return await response.json();
+
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ======================================
+// 读取 Scriptable 地址
 // ======================================
 
 function readExpectedAddress() {
@@ -189,13 +215,11 @@ function readExpectedAddress() {
       hashText = hashText.substring(1);
     }
 
-    const hashParams = new URLSearchParams(hashText);
+    const params = new URLSearchParams(hashText);
 
-    value = hashParams.get("expected") || "";
+    value = params.get("expected") || "";
 
-    if (value) {
-      source = "URL Hash";
-    }
+    if (value) source = "URL Hash";
   }
 
   value = value.trim();
@@ -218,18 +242,10 @@ function readExpectedAddress() {
         ? "地址接收成功，来源：" + source
         : "尚未收到 expected 地址参数";
 
-    show(
-      "expectedAccountStatus",
-      value ? "等待钱包连接后验证地址" : "等待接收地址",
-      "warn"
-    );
-
-    show("expectedBalance", "等待查询", "warn");
-
     compareAddresses();
 
     if (currentAddress) {
-      refreshBothBalances();
+      refreshAll();
     }
   }
 
@@ -267,10 +283,41 @@ function compareAddresses() {
     return;
   }
 
-  if (currentAddress === expectedAddress) {
+  if (expectedAddress === currentAddress) {
     show("compareResult", "地址一致！", "good");
   } else {
     show("compareResult", "地址不一致！", "bad");
+  }
+}
+
+// ======================================
+// 钱包节点地址
+// ======================================
+
+function getWalletNode() {
+
+  const host =
+    tronWebInstance &&
+    tronWebInstance.fullNode &&
+    tronWebInstance.fullNode.host;
+
+  if (!host) return "";
+
+  try {
+
+    const url = new URL(host);
+
+    if (
+      url.protocol !== "https:" &&
+      url.protocol !== "http:"
+    ) {
+      return "";
+    }
+
+    return url.origin + url.pathname.replace(/\/+$/, "");
+
+  } catch (error) {
+    return "";
   }
 }
 
@@ -285,49 +332,178 @@ function updateWalletInfo() {
   $("walletAddress").textContent = currentAddress;
   $("walletQueryAddress").textContent = currentAddress;
 
-  const node =
-    tronWebInstance.fullNode &&
-    tronWebInstance.fullNode.host
-      ? tronWebInstance.fullNode.host
-      : "无法读取";
+  const node = getWalletNode();
 
-  $("walletNode").textContent = node;
+  $("walletNode").textContent = node || "无法读取有效节点地址";
 
   const chainId =
     tronProvider && tronProvider.chainId
       ? String(tronProvider.chainId).toLowerCase()
       : "";
 
-  if (chainId === "0x2b6653dc") {
-
-    show(
-      "networkStatus",
-      "Chain ID 与 TRON 主网标识匹配",
-      "good"
-    );
-
-  } else if (chainId) {
-
-    show(
-      "networkStatus",
-      "Chain ID 不匹配或未知：" + chainId,
-      "warn"
-    );
-
+  if (chainId) {
+    $("networkDetail").textContent =
+      "钱包提供的 Chain ID：" + chainId;
   } else {
-
-    show(
-      "networkStatus",
-      "钱包未提供 Chain ID；节点地址不能单独证明钱包网络",
-      "warn"
-    );
+    $("networkDetail").textContent =
+      "钱包未提供 Chain ID，将使用节点创世区块进行验证。";
   }
 
   compareAddresses();
 }
 
 // ======================================
-// 查询单个 TRON 账户
+// 创世区块网络交叉验证
+// ======================================
+
+async function getGenesisBlock(node) {
+
+  const block = await postNode(
+    node,
+    "getblockbynum",
+    {num: 0}
+  );
+
+  if (!block || !block.blockID) {
+    throw new Error("没有取得创世区块 ID");
+  }
+
+  return block.blockID.toLowerCase();
+}
+
+async function verifyNetwork() {
+
+  if (networkCheckBusy) return;
+
+  const walletNode = getWalletNode();
+
+  if (!walletNode) {
+
+    show(
+      "walletNodeStatus",
+      "无法读取钱包节点",
+      "warn"
+    );
+
+    show(
+      "networkStatus",
+      "无法完成钱包节点验证",
+      "warn"
+    );
+
+    return;
+  }
+
+  networkCheckBusy = true;
+
+  show("mainnetNodeStatus", "正在查询主网创世区块……", "warn");
+  show("walletNodeStatus", "正在查询钱包节点创世区块……", "warn");
+
+  try {
+
+    const results = await Promise.allSettled([
+      getGenesisBlock(MAINNET_API),
+      getGenesisBlock(walletNode)
+    ]);
+
+    const main = results[0];
+    const wallet = results[1];
+
+    if (main.status === "fulfilled") {
+
+      show(
+        "mainnetNodeStatus",
+        "主网节点响应成功",
+        "good"
+      );
+
+    } else {
+
+      show(
+        "mainnetNodeStatus",
+        "主网节点查询失败：" + main.reason.message,
+        "bad"
+      );
+    }
+
+    if (wallet.status === "fulfilled") {
+
+      show(
+        "walletNodeStatus",
+        "钱包节点响应成功",
+        "good"
+      );
+
+    } else {
+
+      show(
+        "walletNodeStatus",
+        "钱包节点查询失败：" + wallet.reason.message,
+        "bad"
+      );
+    }
+
+    if (
+      main.status === "fulfilled" &&
+      wallet.status === "fulfilled"
+    ) {
+
+      if (main.value === wallet.value) {
+
+        show(
+          "genesisStatus",
+          "两个节点创世区块 ID 一致",
+          "good"
+        );
+
+        show(
+          "networkStatus",
+          "钱包节点与 TRON 主网创世区块匹配",
+          "good"
+        );
+
+      } else {
+
+        show(
+          "genesisStatus",
+          "两个节点创世区块 ID 不一致",
+          "bad"
+        );
+
+        show(
+          "networkStatus",
+          "网络不匹配！请检查钱包网络",
+          "bad"
+        );
+      }
+
+    } else {
+
+      show(
+        "genesisStatus",
+        "验证未完成，至少一个节点查询失败",
+        "warn"
+      );
+
+      show(
+        "networkStatus",
+        "网络未知，不能确认钱包连接主网",
+        "warn"
+      );
+    }
+
+  } catch (error) {
+
+    show("networkStatus", "网络检查失败：" + error.message, "bad");
+
+  } finally {
+
+    networkCheckBusy = false;
+  }
+}
+
+// ======================================
+// 账户查询
 // ======================================
 
 async function queryAccount(address, prefix) {
@@ -338,7 +514,7 @@ async function queryAccount(address, prefix) {
 
   if (!address) {
 
-    show(statusId, "没有可查询的地址", "warn");
+    show(statusId, "没有可查询地址", "warn");
     show(balanceId, "等待地址", "warn");
 
     return;
@@ -349,36 +525,25 @@ async function queryAccount(address, prefix) {
     !tronWebInstance.isAddress(address)
   ) {
 
-    show(statusId, "地址尚未通过格式验证", "warn");
+    show(statusId, "地址格式尚未验证", "warn");
     show(balanceId, "暂不查询", "warn");
 
     return;
   }
 
-  show(statusId, "正在查询 TRON 主网节点……", "warn");
+  show(statusId, "正在查询账户……", "warn");
   show(balanceId, "查询中……", "warn");
 
   try {
 
-    const response = await fetch(
-      MAINNET_API + "/wallet/getaccount",
+    const data = await postNode(
+      MAINNET_API,
+      "getaccount",
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          address: address,
-          visible: true
-        })
+        address: address,
+        visible: true
       }
     );
-
-    if (!response.ok) {
-      throw new Error("HTTP " + response.status);
-    }
-
-    const data = await response.json();
 
     if (
       data &&
@@ -406,31 +571,13 @@ async function queryAccount(address, prefix) {
       Object.keys(data).length === 0
     ) {
 
-      show(
-        statusId,
-        "节点未返回账户记录",
-        "warn"
-      );
-
-      show(
-        balanceId,
-        "不能据此判断余额",
-        "warn"
-      );
+      show(statusId, "节点未返回账户记录", "warn");
+      show(balanceId, "不能据此判断余额", "warn");
 
     } else {
 
-      show(
-        statusId,
-        "节点返回异常数据",
-        "bad"
-      );
-
-      show(
-        balanceId,
-        JSON.stringify(data),
-        "bad"
-      );
+      show(statusId, "节点返回异常数据", "bad");
+      show(balanceId, JSON.stringify(data), "bad");
     }
 
     $(timeId).textContent =
@@ -438,17 +585,8 @@ async function queryAccount(address, prefix) {
 
   } catch (error) {
 
-    show(
-      statusId,
-      "查询失败：" + error.message,
-      "bad"
-    );
-
-    show(
-      balanceId,
-      "请检查网络或节点服务",
-      "bad"
-    );
+    show(statusId, "账户查询失败：" + error.message, "bad");
+    show(balanceId, "查询失败", "bad");
 
     $(timeId).textContent =
       "最近查询：" + new Date().toLocaleString();
@@ -456,10 +594,80 @@ async function queryAccount(address, prefix) {
 }
 
 // ======================================
-// 同时查询两个地址
+// 账户资源查询
 // ======================================
 
-async function refreshBothBalances() {
+async function queryResources(address, prefix) {
+
+  const resourceId = prefix + "Resource";
+
+  if (!address || !tronWebInstance ||
+      !tronWebInstance.isAddress(address)) {
+
+    show(resourceId, "等待有效地址", "warn");
+    return;
+  }
+
+  show(resourceId, "正在查询能量和带宽……", "warn");
+
+  try {
+
+    const data = await postNode(
+      MAINNET_API,
+      "getaccountresource",
+      {
+        address: address,
+        visible: true
+      }
+    );
+
+    if (!data || typeof data !== "object") {
+      throw new Error("资源数据格式异常");
+    }
+
+    const energyLimit = Number(data.EnergyLimit || 0);
+    const energyUsed = Number(data.EnergyUsed || 0);
+
+    const netLimit = Number(data.NetLimit || 0);
+    const netUsed = Number(data.NetUsed || 0);
+
+    const freeLimit = Number(data.freeNetLimit || 0);
+    const freeUsed = Number(data.freeNetUsed || 0);
+
+    const energyAvailable =
+      Math.max(0, energyLimit - energyUsed);
+
+    const netAvailable =
+      Math.max(0, netLimit - netUsed);
+
+    const freeAvailable =
+      Math.max(0, freeLimit - freeUsed);
+
+    show(
+      resourceId,
+      "能量剩余：" + energyAvailable.toLocaleString() +
+      "\n带宽剩余：" + netAvailable.toLocaleString() +
+      "\n免费带宽剩余：" + freeAvailable.toLocaleString(),
+      "good"
+    );
+
+    $(resourceId).style.whiteSpace = "pre-line";
+
+  } catch (error) {
+
+    show(
+      resourceId,
+      "资源查询失败：" + error.message,
+      "warn"
+    );
+  }
+}
+
+// ======================================
+// 全部刷新
+// ======================================
+
+async function refreshAll() {
 
   if (refreshBusy) return;
 
@@ -472,31 +680,27 @@ async function refreshBothBalances() {
 
   try {
 
-    const tasks = [];
+    const tasks = [
+      queryAccount(currentAddress, "wallet"),
+      queryResources(currentAddress, "wallet"),
+      verifyNetwork()
+    ];
 
     if (expectedAddress) {
+
       tasks.push(
-        queryAccount(expectedAddress, "expected")
-      );
-    } else {
-      show(
-        "expectedAccountStatus",
-        "没有收到 Scriptable 地址",
-        "warn"
+        queryAccount(expectedAddress, "expected"),
+        queryResources(expectedAddress, "expected")
       );
 
-      show(
-        "expectedBalance",
-        "等待地址",
-        "warn"
-      );
+    } else {
+
+      show("expectedAccountStatus", "没有收到 Scriptable 地址", "warn");
+      show("expectedBalance", "等待地址", "warn");
+      show("expectedResource", "等待地址", "warn");
     }
 
-    tasks.push(
-      queryAccount(currentAddress, "wallet")
-    );
-
-    await Promise.all(tasks);
+    await Promise.allSettled(tasks);
 
   } finally {
 
@@ -514,37 +718,31 @@ function startMonitor() {
     clearInterval(refreshTimer);
   }
 
-  refreshBothBalances();
+  refreshAll();
 
   refreshTimer = setInterval(
-    refreshBothBalances,
+    refreshAll,
     REFRESH_INTERVAL
   );
 
   show(
     "monitorStatus",
-    "运行中：每 15 秒刷新两个地址",
+    "运行中：每 15 秒刷新账户、资源和网络状态",
     "good"
   );
 }
 
 function stopMonitor() {
 
-  if (refreshTimer) {
-    clearInterval(refreshTimer);
-  }
+  if (refreshTimer) clearInterval(refreshTimer);
 
   refreshTimer = null;
 
-  show(
-    "monitorStatus",
-    "已停止监控",
-    "warn"
-  );
+  show("monitorStatus", "已停止监控", "warn");
 }
 
 // ======================================
-// 钱包账户变化
+// 账户变化
 // ======================================
 
 function onAccountsChanged(accounts) {
@@ -558,13 +756,7 @@ function onAccountsChanged(accounts) {
     show("walletAddress", "尚未读取", "warn");
     show("walletQueryAddress", "等待连接", "warn");
     show("walletNode", "尚未读取", "warn");
-
     show("compareResult", "等待钱包重新连接", "warn");
-
-    show("walletAccountStatus", "等待钱包连接", "warn");
-    show("walletBalance", "等待查询", "warn");
-
-    show("networkStatus", "尚未检查", "warn");
 
     stopMonitor();
 
@@ -577,32 +769,21 @@ function onAccountsChanged(accounts) {
     tronProvider ? tronProvider.tronWeb : null;
 
   if (!tronWebInstance || !tronWebInstance.ready) {
-
-    show(
-      "connectionStatus",
-      "账户已变化，等待钱包更新",
-      "warn"
-    );
-
+    show("connectionStatus", "等待钱包更新", "warn");
     return;
   }
 
   show("connectionStatus", "TronLink 连接成功", "good");
 
   updateWalletInfo();
-
   startMonitor();
 }
-
-// ======================================
-// 网络变化
-// ======================================
 
 function onChainChanged(chainId) {
 
   show(
     "networkStatus",
-    "检测到网络变化：" + String(chainId),
+    "检测到钱包网络变化：" + String(chainId),
     "warn"
   );
 
@@ -615,12 +796,10 @@ function onChainChanged(chainId) {
       tronWebInstance.defaultAddress &&
       tronWebInstance.defaultAddress.base58;
 
-    if (address) {
-      currentAddress = address;
-    }
+    if (address) currentAddress = address;
 
     updateWalletInfo();
-    refreshBothBalances();
+    startMonitor();
   }
 }
 
@@ -682,16 +861,12 @@ function detectProvider() {
 }
 
 // ======================================
-// 连接 TronLink
+// 连接钱包
 // ======================================
 
 async function connectWallet() {
 
-  show(
-    "connectionStatus",
-    "正在检测 TronLink……",
-    "warn"
-  );
+  show("connectionStatus", "正在检测 TronLink……", "warn");
 
   const provider = await detectProvider();
 
@@ -716,11 +891,9 @@ async function connectWallet() {
     }
 
     tronProvider = provider;
-
     tronWebInstance = provider.tronWeb;
 
     if (!tronWebInstance || !tronWebInstance.ready) {
-
       throw new Error("钱包尚未准备好，请稍后重试");
     }
 
@@ -734,14 +907,9 @@ async function connectWallet() {
 
     currentAddress = address;
 
-    show(
-      "connectionStatus",
-      "TronLink 连接成功",
-      "good"
-    );
+    show("connectionStatus", "TronLink 连接成功", "good");
 
     updateWalletInfo();
-
     startMonitor();
 
     if (
@@ -749,15 +917,8 @@ async function connectWallet() {
       typeof provider.on === "function"
     ) {
 
-      provider.on(
-        "accountsChanged",
-        onAccountsChanged
-      );
-
-      provider.on(
-        "chainChanged",
-        onChainChanged
-      );
+      provider.on("accountsChanged", onAccountsChanged);
+      provider.on("chainChanged", onChainChanged);
 
       accountEventBound = true;
     }
@@ -783,7 +944,7 @@ $("connectButton").addEventListener(
 
 $("refreshButton").addEventListener(
   "click",
-  refreshBothBalances
+  refreshAll
 );
 
 // ======================================
@@ -799,7 +960,7 @@ document.addEventListener(
       readExpectedAddress();
 
       if (currentAddress) {
-        refreshBothBalances();
+        refreshAll();
       }
     }
   }
