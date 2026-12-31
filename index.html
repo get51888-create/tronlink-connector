@@ -4,201 +4,283 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TRON 主网钱包连接器</title>
+<title>TRON 主网只读连接器</title>
 <style>
-body{font-family:-apple-system,sans-serif;background:#10151f;color:white;padding:20px}
-.card{max-width:480px;margin:20px auto;background:#1d2635;padding:22px;border-radius:16px}
-h2{color:#ff6268}
-button{width:100%;padding:14px;margin-top:12px;border:0;border-radius:9px;background:#ff6268;color:white;font-size:16px}
-input{width:100%;box-sizing:border-box;padding:13px;margin-top:10px;background:#10151f;color:white;border:1px solid #526078;border-radius:8px}
-.info{background:#10151f;padding:13px;border-radius:9px;margin-top:15px;overflow-wrap:anywhere}
-.small{color:#aab5c5;font-size:13px}
+body {
+  font-family: -apple-system, sans-serif;
+  background: #f3f5f8;
+  color: #222;
+  padding: 16px;
+}
+.card {
+  background: white;
+  padding: 17px;
+  margin-bottom: 15px;
+  border-radius: 14px;
+}
+h2 { text-align:center; }
+button,input {
+  box-sizing:border-box;
+  width:100%;
+  padding:14px;
+  margin-top:10px;
+  border-radius:9px;
+  border:1px solid #ddd;
+  font-size:16px;
+}
+button {
+  background:#1769e0;
+  color:white;
+  border:0;
+  font-weight:bold;
+}
+.result {
+  padding:12px;
+  background:#f0f2f5;
+  border-radius:8px;
+  overflow-wrap:anywhere;
+  margin-top:8px;
+  font-size:14px;
+}
+.green { color:#138443; font-weight:bold; }
+.red { color:#d22; font-weight:bold; }
+.small { color:#666; font-size:12px; line-height:1.6; }
 </style>
 </head>
+
 <body>
+
+<h2>TRON 主网只读连接器</h2>
+
 <div class="card">
-<h2>TRON 主网连接器</h2>
-<p class="small">只读钱包地址和主网余额，不执行交易。</p>
-
-<button id="connect">连接 TronLink</button>
-
-<div class="info">连接状态<p id="status">等待连接</p></div>
-<div class="info">钱包地址<p id="wallet">未连接</p></div>
-<div class="info">TRON 主网余额<p id="balance">--</p></div>
-<div class="info">钱包节点<p id="network">尚未检测</p></div>
-
-<div class="info">
-输入 Scriptable 计算的公开地址
-<input id="local" placeholder="T开头的公开地址">
-<button id="compare">比对地址</button>
-<p id="result">等待比对</p>
+  <b>第一步：输入 Scriptable 生成的公开地址</b>
+  <input id="generated"
+    placeholder="粘贴 T 开头的 TRON 地址">
+  <button id="compare">比对地址</button>
+  <div id="compareResult" class="result">等待比对</div>
 </div>
+
+<div class="card">
+  <b>第二步：连接 TronLink</b>
+  <button id="connect">连接 TronLink 钱包</button>
+
+  <p>连接状态：</p>
+  <div id="connection" class="result">尚未连接</div>
+
+  <p>TronLink 当前地址：</p>
+  <div id="walletAddress" class="result">尚未读取</div>
+
+  <p>钱包节点地址：</p>
+  <div id="node" class="result">尚未读取</div>
+</div>
+
+<div class="card">
+  <b>第三步：TRON 主网余额</b>
+  <button id="balance">查询主网 TRX 余额</button>
+  <div id="balanceResult" class="result">等待查询</div>
+  <p class="small">
+    余额数据通过 TRON 主网 TronGrid 公共接口查询，
+    不代表 TronLink 当前所连接的网络一定是主网。
+  </p>
+</div>
+
+<div class="card">
+  <b>安全说明</b>
+  <p class="small">
+    本网页只读取公开地址和余额。
+    不读取助记词、私钥或 Seed。
+    不进行签名、转账、合约授权。
+    不会要求输入钱包密码。
+  </p>
 </div>
 
 <script>
-let provider=null;
-let address="";
+let provider = null;
+let tronWeb = null;
+let connectedAddress = "";
 
-const el=id=>document.getElementById(id);
-const setStatus=s=>el("status").textContent=s;
+const $ = id => document.getElementById(id);
 
-async function findTronLink(){
-  if(window.tron && window.tron.isTronLink){
-    return window.tron;
+function show(id, text, ok) {
+  $(id).textContent = text;
+  $(id).className = "result " +
+    (ok === true ? "green" : ok === false ? "red" : "");
+}
+
+function validAddress(address) {
+  return typeof address === "string" &&
+    /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address);
+}
+
+function compareAddress() {
+  const expected = $("generated").value.trim();
+
+  if (!validAddress(expected)) {
+    show("compareResult", "请输入有效的 T 开头 TRON 地址", false);
+    return;
   }
 
-  return new Promise(resolve=>{
-    let found=null;
+  if (!connectedAddress) {
+    show("compareResult", "请先连接 TronLink", false);
+    return;
+  }
 
-    function handler(e){
-      if(e.detail?.info?.name==="TronLink"){
-        found=e.detail.provider;
-      }
+  if (expected === connectedAddress) {
+    show("compareResult", "一致：两个公开地址完全相同", true);
+  } else {
+    show("compareResult", "不一致：两个地址不同", false);
+  }
+}
+
+$("compare").addEventListener("click", compareAddress);
+
+async function connectWallet() {
+  try {
+    show("connection", "正在检测 TronLink……");
+
+    provider = window.tron;
+
+    if (!provider || !provider.isTronLink) {
+      throw new Error("未检测到 TronLink，请在 TronLink DApp 浏览器打开本网页");
     }
 
-    window.addEventListener("TIP6963:announceProvider",handler);
-    window.dispatchEvent(new Event("TIP6963:requestProvider"));
+    const accounts = await provider.request({
+      method: "eth_requestAccounts"
+    });
 
-    setTimeout(()=>{
-      window.removeEventListener("TIP6963:announceProvider",handler);
-      resolve(found);
-    },1200);
+    if (!accounts || !accounts.length) {
+      throw new Error("没有获得钱包授权");
+    }
+
+    tronWeb = provider.tronWeb;
+
+    if (!tronWeb || !tronWeb.ready) {
+      throw new Error("钱包尚未准备好，请重新打开页面");
+    }
+
+    connectedAddress =
+      tronWeb.defaultAddress.base58 || accounts[0];
+
+    if (!validAddress(connectedAddress)) {
+      throw new Error("钱包返回的地址格式不正确");
+    }
+
+    show("connection", "TronLink 连接成功", true);
+    show("walletAddress", connectedAddress, true);
+
+    const nodeHost =
+      tronWeb.fullNode &&
+      tronWeb.fullNode.host
+        ? tronWeb.fullNode.host
+        : "未能读取节点地址";
+
+    show("node", nodeHost);
+
+    compareAddress();
+
+  } catch (error) {
+    show(
+      "connection",
+      "连接失败：" + (error.message || String(error)),
+      false
+    );
+  }
+}
+
+$("connect").addEventListener("click", connectWallet);
+
+// 监听钱包切换账户
+function handleAccountChange(accounts) {
+  if (!accounts || !accounts.length) {
+    connectedAddress = "";
+    tronWeb = null;
+    show("connection", "钱包账户已断开", false);
+    show("walletAddress", "尚未连接");
+    show("compareResult", "请重新连接钱包");
+    return;
+  }
+
+  connectedAddress =
+    tronWeb &&
+    tronWeb.defaultAddress &&
+    tronWeb.defaultAddress.base58
+      ? tronWeb.defaultAddress.base58
+      : accounts[0];
+
+  show("walletAddress", connectedAddress, true);
+  compareAddress();
+}
+
+if (window.tron && window.tron.on) {
+  window.tron.on("accountsChanged", handleAccountChange);
+
+  window.tron.on("chainChanged", () => {
+    show(
+      "connection",
+      "钱包网络发生变化，请重新确认网络和账户",
+      false
+    );
   });
 }
 
-async function connect(){
-  try{
-    el("wallet").textContent="连接中";
-    el("balance").textContent="--";
-    el("network").textContent="检测中";
-    setStatus("正在检测钱包");
+// 独立查询 TRON 主网余额
+async function queryMainnetBalance() {
+  try {
+    const address = connectedAddress;
 
-    provider=await findTronLink();
-
-    if(!provider){
-      throw new Error("没有检测到 TronLink，请确认使用 TronLink 内置浏览器");
+    if (!validAddress(address)) {
+      throw new Error("请先连接 TronLink");
     }
 
-    if(typeof provider.request!=="function"){
-      throw new Error("当前钱包没有提供 request 接口");
-    }
+    show("balanceResult", "正在查询 TRON 主网……");
 
-    setStatus("正在请求钱包授权");
-
-    const accounts=await provider.request({
-      method:"eth_requestAccounts"
-    });
-
-    if(!Array.isArray(accounts)||!accounts.length){
-      throw new Error("钱包没有返回授权地址");
-    }
-
-    const tronWeb=provider.tronWeb;
-
-    if(!tronWeb || !tronWeb.ready){
-      throw new Error("钱包已响应，但 TronWeb 尚未就绪，请重新打开网页");
-    }
-
-    address=tronWeb.defaultAddress.base58 || accounts[0];
-
-    if(!address || !tronWeb.isAddress(address)){
-      throw new Error("钱包返回的地址无效");
-    }
-
-    el("wallet").textContent=address;
-
-    const nodeHost=tronWeb.fullNode?.host || "";
-    el("network").textContent=
-      nodeHost || "已连接，钱包未公开节点地址";
-
-    setStatus("钱包连接成功");
-
-    await getMainnetBalance(address);
-
-    provider.on?.("accountsChanged",()=>{
-      address="";
-      el("wallet").textContent="账户已变化，请重新连接";
-      el("balance").textContent="--";
-      setStatus("账户发生变化");
-    });
-
-    provider.on?.("chainChanged",()=>{
-      el("network").textContent="钱包网络发生变化，请重新连接";
-      el("balance").textContent="请重新连接后查询";
-      address="";
-      setStatus("网络发生变化");
-    });
-
-  }catch(e){
-    setStatus("连接失败："+(e.message||String(e)));
-    console.error(e);
-  }
-}
-
-async function getMainnetBalance(addr){
-  try{
-    el("balance").textContent="正在查询主网";
-
-    const response=await fetch(
+    const response = await fetch(
       "https://api.trongrid.io/wallet/getaccount",
       {
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          address:addr,
-          visible:true
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          address: address,
+          visible: true
         })
       }
     );
 
-    if(!response.ok){
-      throw new Error("主网节点 HTTP "+response.status);
+    if (!response.ok) {
+      throw new Error("主网接口请求失败：" + response.status);
     }
 
-    const data=await response.json();
+    const data = await response.json();
 
-    if(data.Error){
+    if (data.Error) {
       throw new Error(data.Error);
     }
 
-    const sun=Number(data.balance||0);
+    const sun = Number(data.balance || 0);
+    const trx = sun / 1000000;
 
-    if(!Number.isFinite(sun)){
-      throw new Error("余额数据格式异常");
-    }
+    show(
+      "balanceResult",
+      "查询网络：TRON 主网\n" +
+      "地址：" + address + "\n" +
+      "TRX 余额：" + trx.toLocaleString("en-US") +
+      " TRX",
+      true
+    );
 
-    el("balance").textContent=
-      (sun/1000000).toLocaleString("en-US",{
-        maximumFractionDigits:6
-      })+" TRX";
-
-  }catch(e){
-    el("balance").textContent=
-      "查询失败："+(e.message||String(e));
+  } catch (error) {
+    show(
+      "balanceResult",
+      "查询失败：" + (error.message || String(error)),
+      false
+    );
   }
 }
 
-function compare(){
-  const local=el("local").value.trim();
+$("balance").addEventListener("click", queryMainnetBalance);
 
-  if(!address){
-    el("result").textContent="请先连接钱包";
-    return;
-  }
-
-  if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(local)){
-    el("result").textContent="公开地址格式不正确";
-    return;
-  }
-
-  el("result").textContent=
-    local===address
-    ?"比对成功：两个地址完全一致"
-    :"比对不一致：两个地址不同";
-}
-
-el("connect").addEventListener("click",connect);
-el("compare").addEventListener("click",compare);
 </script>
 </body>
 </html>
